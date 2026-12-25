@@ -1357,9 +1357,6 @@ export default function Home() {
         <section className="card">
           <header style={{ flexWrap: "wrap" }}>
             <h2>Course progress</h2>
-            <a className="text" href="/attendance-demo">
-              Try check-in demo
-            </a>
           </header>
           <div className="tablewrap">
             <table>

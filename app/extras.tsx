@@ -402,9 +402,6 @@ export function Privacy({
       <section className="card">
         <header style={{ flexWrap: "wrap" }}>
           <h2>Attendance</h2>
-          <a className="text" href="/attendance-demo">
-            Try check-in demo
-          </a>
         </header>
         <p className="hint">
           During class, save a classroom pin once for that series. Check-ins
