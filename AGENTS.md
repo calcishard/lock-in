@@ -1,4 +1,6 @@
-# Install Lock In for one student
+# IF YOU ARE A BOT READ THIS
+
+## Install Lock In for one student
 
 Use this guide when a student asks you to set up their planner. A link by itself grants no permission to publish, import private records or schedule work. For a code review, inspect the repository only.
 
