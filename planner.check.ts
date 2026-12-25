@@ -114,6 +114,147 @@ const manual = parseImportantDates(
 assert.equal(manual[0]?.assigned, a.assigned);
 assert.equal(manual[0]?.date, a.date);
 assert.equal(manual[0]?.time, a.time);
+
+// "weekly quiz" isn't an id. three weeks, three quizzes.
+const quizzes = ["10", "17", "24"].map((day, index) =>
+  normalize(
+    {
+      course: a.course,
+      source: "Avenue",
+      type: "Test",
+      title: "Weekly quiz",
+      sourceId: "quiz" + index,
+      date: "2030-10-" + day,
+    },
+    profile,
+  ),
+);
+const weekly = merge(data, quizzes);
+assert.equal(weekly.added, 3);
+assert.equal(weekly.updated, 0);
+assert.deepEqual(merge(weekly.data, [...quizzes].reverse()).data, weekly.data);
+const moved = merge(weekly.data, [
+  { ...quizzes[1], title: "Quiz extended", date: quizzes[0].date },
+]);
+assert.equal(moved.updated, 1);
+assert.deepEqual(
+  moved.data.items.map((q) => [q.id, q.date, q.title]),
+  [
+    [quizzes[0].id, "2030-10-10", "Weekly quiz"],
+    [quizzes[1].id, "2030-10-10", "Quiz extended"],
+    [quizzes[2].id, "2030-10-24", "Weekly quiz"],
+  ],
+);
+const otherLab = normalize(
+  { ...a, source: "Avenue", sourceId: "lab2" },
+  profile,
+);
+const labs = merge(data, [item, otherLab]).data;
+assert.equal(labs.items.length, 2);
+assert.equal(
+  merge(labs, [{ ...otherLab, date: "2030-10-19" }]).data.items[0].date,
+  a.date,
+);
+const retired = { ...data, items: [item], skipIds: [otherLab.external!] };
+assert.equal(merge(retired, [otherLab]).updated, 0);
+assert.equal(merge(retired, [otherLab]).added, 0);
+const slides = [1, 2].map((week) =>
+  normalize(
+    {
+      course: a.course,
+      source: "Avenue",
+      type: "Material",
+      title: "Lecture slides",
+      sourceId: "slides" + week,
+      url: "https://example.org/week" + week,
+    },
+    profile,
+  ),
+);
+assert.deepEqual(
+  merge(data, slides).data.items.map((i) => i.url),
+  slides.map((i) => i.url),
+);
+const pasted = parseLines(
+  "Weekly quiz due Oct 10\nWeekly quiz due Oct 17\nSlides https://example.org/1\nSlides https://example.org/2",
+  "Avenue",
+  1,
+  profile,
+);
+const fromText = merge(data, pasted, true);
+assert.equal(fromText.added, 4);
+assert.deepEqual(merge(fromText.data, pasted, true).data, fromText.data);
+assert.equal(merge(fromText.data, quizzes).added, 1);
+assert.equal(merge(weekly.data, pasted).added, 2);
+assert.equal(
+  merge(weekly.data, pasted).data.items[0].external,
+  quizzes[0].external,
+);
+const portalRows = parseImportantDates(
+  "Assignment\tDue Date\nHomework\tOct 10\nHomework\tOct 17",
+  1,
+  profile,
+);
+assert.equal(merge(data, portalRows, true).added, 2);
+const portal = ingestChilds(data, {
+  ...args,
+  items: [a, { ...a, sourceId: "assignment2", date: "2030-10-19" }],
+});
+assert.equal(portal.status.added, 2);
+assert.equal(ingestChilds(merge(data, [item]).data, args).data.items.length, 1);
+
+const calendarQuizzes = await parseCalendar(
+  [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:weekly",
+    "SUMMARY:CHEM 1A03 Weekly quiz",
+    "DTSTART:20301010T130000Z",
+    "DTEND:20301010T140000Z",
+    "RRULE:FREQ=WEEKLY;COUNT=3",
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n"),
+  "Avenue",
+  -2,
+  profile,
+);
+assert.equal(merge(data, calendarQuizzes).added, 3);
+const feed = calendarQuizzes.map((q) => ({
+  ...q,
+  external: "Avenue|" + q.external,
+}));
+assert.equal(merge(merge(data, calendarQuizzes).data, feed).added, 0);
+
+const earlierManual = {
+  ...quizzes[0],
+  id: "manual",
+  external: undefined,
+  source: "",
+};
+const tracked = {
+  ...quizzes[1],
+  status: "Reviewing",
+  done: 45,
+  notes: "keep me",
+};
+const prioritised = merge({ ...data, items: [earlierManual, tracked] }, [
+  { ...quizzes[1], date: earlierManual.date },
+]);
+assert.deepEqual(prioritised.data.items[0], earlierManual);
+assert.deepEqual(prioritised.data.items[1], {
+  ...tracked,
+  date: earlierManual.date,
+});
+const completed = { ...item, status: "Completed" };
+const finished = merge({ ...data, items: [completed] }, [
+  { ...item, date: "2030-11-20" },
+  otherLab,
+]);
+assert.equal(finished.added, 1);
+assert.deepEqual(finished.data.items[0], completed);
+
 const classes = await parseCalendar(
   [
     "BEGIN:VCALENDAR",
