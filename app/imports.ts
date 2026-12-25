@@ -81,6 +81,88 @@ function parseDate(raw: string, p: Profile) {
   return valid.length === 1 ? valid[0] : "";
 }
 export const clean = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+// Pasted text has no upstream ID. Keep separate occurrences and links apart.
+export function textKey(i: Item) {
+  return (
+    "text:" +
+    JSON.stringify([
+      i.source,
+      i.c,
+      i.type,
+      clean(i.title),
+      i.date,
+      i.time,
+      i.url,
+    ])
+  );
+}
+
+enum Identity {
+  Manual,
+  Text,
+  Calendar,
+  Portal,
+}
+
+function identity(i: Item) {
+  const key = i.external;
+  if (!key) return Identity.Manual;
+  if (
+    key.startsWith("text:") ||
+    key === i.source + ":" + i.c + ":" + clean(i.title)
+  )
+    return Identity.Text; // Includes older title-only text imports.
+  if (key.startsWith(i.source + "|" + i.c + "|")) return Identity.Portal;
+  return Identity.Calendar;
+}
+
+// Calendar subscriptions prefix the same UID found in a downloaded .ics.
+function calendarUID(i: Item) {
+  const prefix = i.source + "|";
+  return i.external?.startsWith(prefix)
+    ? i.external.slice(prefix.length)
+    : i.external;
+}
+
+function sameOccurrence(a: Item, b: Item) {
+  if (!clean(a.title) || clean(a.title) !== clean(b.title)) return false;
+  if (a.date !== b.date || (a.time && b.time && a.time !== b.time))
+    return false;
+  if (a.url && b.url && a.url !== b.url) return false;
+  if (a.type === "Class") return !!a.time && a.time === b.time;
+  return !!a.date || (!!a.url && a.url === b.url);
+}
+
+function matchImport(items: Item[], incoming: Item) {
+  const rank = identity(incoming);
+  let candidate = -1;
+  let ambiguous = false;
+  for (let n = 0; n < items.length; n++) {
+    const old = items[n];
+    if (old.c !== incoming.c || old.type !== incoming.type) continue;
+
+    // Keep looking for an exact ID even if an earlier row looks identical.
+    if (incoming.external && old.source === incoming.source) {
+      if (old.external === incoming.external) return { index: n, exact: true };
+      if (rank >= Identity.Calendar && rank === identity(old)) {
+        if (
+          rank === Identity.Calendar &&
+          calendarUID(old) === calendarUID(incoming)
+        )
+          return { index: n, exact: true };
+        // Two IDs from one provider can share a title, date and time.
+        continue;
+      }
+    }
+    if (!sameOccurrence(old, incoming)) continue;
+    if (candidate !== -1) ambiguous = true;
+    candidate = n;
+  }
+  // Preserve a new ID, but don't guess which row a pasted line should update.
+  if (ambiguous && rank < Identity.Calendar) return null;
+  return { index: ambiguous ? -1 : candidate, exact: false };
+}
+
 export function merge(
   data: Data,
   input: Item[],
@@ -99,29 +181,23 @@ export function merge(
       (isWork(i.type) && !i.date)
     )
       continue;
-    const index = items.findIndex(
-      (x) =>
-        x.c === i.c &&
-        x.type === i.type &&
-        ((i.external && x.external === i.external) ||
-          (i.type === "Class"
-            ? x.date === i.date &&
-              (x.time === i.time || clean(x.title) === clean(i.title))
-            : clean(x.title) === clean(i.title))),
-    );
+    if (!force && i.external && data.skipIds?.includes(i.external)) continue;
+    const match = matchImport(items, i);
+    if (!match) continue;
+    const { index, exact } = match;
     if (index < 0) {
-      if (!force && i.external && data.skipIds?.includes(i.external)) continue;
       items.push({ ...i, imported: true });
       added++;
       continue;
     }
     const old = items[index];
     if (old.status === "Attended" || old.status === "Completed") continue;
-    const sameRecord = i.external && old.external === i.external;
+    // A pasted row or a secondary feed mustn't steal a verified source ID.
+    const adopt = identity(i) > identity(old);
     const next = {
       ...old,
-      ...(sameRecord ? { title: i.title } : {}),
-      ...(i.external ? { source: i.source } : {}),
+      ...(exact ? { title: i.title } : {}),
+      ...(adopt ? { source: i.source } : {}),
       date: i.date || old.date,
       time: i.time || (i.date && i.date !== old.date ? "" : old.time),
       end: i.end || old.end,
@@ -129,7 +205,7 @@ export function merge(
       url: i.url || old.url,
       weight: i.weight || old.weight,
       notes: old.notes || i.notes,
-      external: i.external || old.external,
+      external: adopt ? i.external : old.external,
       assigned: i.sourceKey ? i.assigned : old.assigned,
       ...(i.sourceKey ? { sourceKey: i.sourceKey } : {}),
     };
@@ -225,7 +301,7 @@ export function parseLines(
       (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
     )
       continue;
-    results.push({
+    const entry = {
       ...newItem(type, which, todayISO()),
       assigned: "",
       id: crypto.randomUUID(),
@@ -236,8 +312,8 @@ export function parseLines(
       url,
       weight,
       notes: line.slice(0, 400),
-      external: source + ":" + which + ":" + clean(title),
-    });
+    };
+    results.push({ ...entry, external: textKey(entry) });
     if (results.length >= 200) break;
   }
   return results;
@@ -332,7 +408,7 @@ export async function parseCalendar(
           source === "Mosaic"
             ? "calendar-" + which + "-" + clean(title)
             : undefined,
-        external: ev.uid + (ev.isRecurring() ? date : ""),
+        external: ev.uid ? ev.uid + (ev.isRecurring() ? date : "") : undefined,
         url: String(component.getFirstPropertyValue("url") || "").replace(
           /^(?!https?:\/\/).*/i,
           "",

@@ -1,6 +1,13 @@
 import { type Data, type Item } from "./model";
 import { codes, inTerm, wrongTerm, type Profile } from "./profile";
-import { findCourse, merge, normalize, clean, parseLines } from "./imports";
+import {
+  findCourse,
+  merge,
+  normalize,
+  clean,
+  parseLines,
+  textKey,
+} from "./imports";
 
 export const outcomes = [
   "checked",
@@ -286,21 +293,20 @@ export function parseImportantDates(raw: string, course: number, p: Profile) {
           ? "Test"
           : "Assignment";
     try {
-      out.push(
-        row(
-          {
-            course: courses[current],
-            title,
-            type,
-            sourceId: clean(title),
-            date: d.date,
-            time: d.time,
-            assigned: a?.date,
-          },
-          [courses[current]],
-          p,
-        ),
+      const entry = row(
+        {
+          course: courses[current],
+          title,
+          type,
+          sourceId: clean(title),
+          date: d.date,
+          time: d.time,
+          assigned: a?.date,
+        },
+        [courses[current]],
+        p,
       );
+      out.push({ ...entry, external: textKey(entry) });
     } catch {}
     if (out.length === 100) break;
   }
